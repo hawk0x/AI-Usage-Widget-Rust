@@ -89,8 +89,6 @@ pub fn parse_when_at(s: &str, now: DateTime<Local>, day_first_slash: bool) -> Op
     static RX_TIME: OnceLock<Regex> = OnceLock::new();
     static RX_PREP: OnceLock<Regex> = OnceLock::new();
     static RX_ISO: OnceLock<Regex> = OnceLock::new();
-    static RX_DM_DOT: OnceLock<Regex> = OnceLock::new();
-    static RX_DM_ANY: OnceLock<Regex> = OnceLock::new();
 
     let s = RX_WS
         .get_or_init(|| Regex::new(r"\s+").unwrap())
@@ -111,24 +109,33 @@ pub fn parse_when_at(s: &str, now: DateTime<Local>, day_first_slash: bool) -> Op
 
     // Optional time at the end: "... 9", "... 9:30", "... 9.30", "... 9h", "... 9h30"
     let rx_time = RX_TIME.get_or_init(|| {
-        Regex::new(r"(?:^|\s)(?:в |at |à |às |as |a las |a la )?(\d{1,2})(?:[:.h](\d{2})|h)?$").unwrap()
+        Regex::new(r"(?:^|\s)(?:в |at |à |às |as |a las |a la )?(\d{1,2})(?:([:.h])(\d{2})|h)?$").unwrap()
     });
     let mut t: Option<NaiveTime> = None;
     let mut minutes_given = false;
+    let mut dot_time = false;
     let mut rest = s.as_str();
     if let Some(c) = rx_time.captures(&s) {
         let h: u32 = c[1].parse().unwrap_or(99);
-        let m: u32 = c.get(2).map(|m| m.as_str().parse().unwrap_or(99)).unwrap_or(0);
+        let m: u32 = c.get(3).map(|m| m.as_str().parse().unwrap_or(99)).unwrap_or(0);
         if h < 24 {
             if let Some(nt) = NaiveTime::from_hms_opt(h, m, 0) {
                 t = Some(nt);
-                minutes_given = c.get(2).is_some();
+                minutes_given = c.get(3).is_some();
+                dot_time = c.get(2).is_some_and(|sep| sep.as_str() == ".");
                 rest = s[..c.get(0).unwrap().start()].trim();
             }
         }
     }
     let today = now.date_naive();
     if rest.is_empty() {
+        // "19.10" on its own is a date (19 October), as it is before a time; "18.30",
+        // which is no date, stays a time
+        if dot_time {
+            if let Some(Some(dt)) = parse_day_month(&s, now, NaiveTime::from_hms_opt(10, 0, 0)?, day_first_slash) {
+                return Some(dt);
+            }
+        }
         let nt = t.filter(|_| minutes_given)?; // a bare number is not a time
         let mut dt = at(today, nt)?;
         if dt <= now {
@@ -147,7 +154,10 @@ pub fn parse_when_at(s: &str, now: DateTime<Local>, day_first_slash: bool) -> Op
         }
     }
     if ["сегодня", "today", "aujourd'hui", "aujourd\u{2019}hui", "hoje", "hoy"].contains(&rest) {
-        return at(today, t);
+        // A time already gone today is tomorrow, "today" or not: a reminder set in
+        // the past would only pop up at once
+        let dt = at(today, t)?;
+        return if dt <= now { at(today + Duration::days(1), t) } else { Some(dt) };
     }
     if ["завтра", "tomorrow", "demain", "amanhã", "amanha", "mañana", "manana"].contains(&rest) {
         return at(today + Duration::days(1), t);
@@ -172,13 +182,35 @@ pub fn parse_when_at(s: &str, now: DateTime<Local>, day_first_slash: bool) -> Op
         return Some(dt);
     }
 
+    if let Some(dt) = parse_day_month(rest, now, t, day_first_slash) {
+        return dt;
+    }
+    let rx_iso = RX_ISO.get_or_init(|| Regex::new(r"^(\d{4})-(\d{2})-(\d{2})$").unwrap());
+    if let Some(c) = rx_iso.captures(rest) {
+        let d = NaiveDate::from_ymd_opt(c[1].parse().ok()?, c[2].parse().ok()?, c[3].parse().ok()?)?;
+        return at(d, t);
+    }
+    None
+}
+
+/// "19.10", "19.10.2026" (and "19/10" where dates are written day first) at time `t`.
+/// None: not a day and month at all; Some(None): written as one, but no such date (31.02).
+fn parse_day_month(
+    rest: &str,
+    now: DateTime<Local>,
+    t: NaiveTime,
+    day_first_slash: bool,
+) -> Option<Option<DateTime<Local>>> {
+    static RX_DM_DOT: OnceLock<Regex> = OnceLock::new();
+    static RX_DM_ANY: OnceLock<Regex> = OnceLock::new();
     // Day first: 19.10 always; 19/10 too where the language writes dates day first
     let rx_dm = if day_first_slash {
         RX_DM_ANY.get_or_init(|| Regex::new(r"^(\d{1,2})[./](\d{1,2})(?:[./](\d{2}|\d{4}))?$").unwrap())
     } else {
         RX_DM_DOT.get_or_init(|| Regex::new(r"^(\d{1,2})\.(\d{1,2})(?:\.(\d{2}|\d{4}))?$").unwrap())
     };
-    if let Some(c) = rx_dm.captures(rest) {
+    let c = rx_dm.captures(rest)?;
+    Some((|| {
         let year_given = c.get(3).is_some();
         let mut y: i32 = c.get(3).map(|m| m.as_str().parse().unwrap_or(0)).unwrap_or(now.year());
         if y < 100 {
@@ -189,14 +221,8 @@ pub fn parse_when_at(s: &str, now: DateTime<Local>, day_first_slash: bool) -> Op
         if !year_given && dt <= now {
             dt = at(NaiveDate::from_ymd_opt(y + 1, d.month(), d.day())?, t)?;
         }
-        return Some(dt);
-    }
-    let rx_iso = RX_ISO.get_or_init(|| Regex::new(r"^(\d{4})-(\d{2})-(\d{2})$").unwrap());
-    if let Some(c) = rx_iso.captures(rest) {
-        let d = NaiveDate::from_ymd_opt(c[1].parse().ok()?, c[2].parse().ok()?, c[3].parse().ok()?)?;
-        return at(d, t);
-    }
-    None
+        Some(dt)
+    })())
 }
 
 /// One line typed in the Reminders box: the "when" may come first ("tomorrow 10 call
@@ -261,6 +287,9 @@ mod tests {
         assert_eq!(p("wed 9:00").as_deref(), Some("2026-12-09 09:00")); // today's slot gone -> next week
         assert_eq!(p("el próximo viernes").as_deref(), Some("2026-12-04 10:00"));
         assert_eq!(p("quinze minutes"), None);
+        assert_eq!(p("today 18:00").as_deref(), Some("2026-12-02 18:00"));
+        assert_eq!(p("today 9:00").as_deref(), Some("2026-12-03 09:00")); // gone -> tomorrow
+        assert_eq!(p("hoy 9").as_deref(), Some("2026-12-03 09:00"));
     }
 
     #[test]
@@ -271,6 +300,12 @@ mod tests {
         assert_eq!(p("19.10.2026").as_deref(), Some("2026-10-19 10:00"));
         assert_eq!(p("2026-12-25 08:15").as_deref(), Some("2026-12-25 08:15"));
         assert_eq!(p("31.02"), None);
+        // On its own, a day and month is a date too; what is no date stays a time
+        assert_eq!(p("19.10").as_deref(), Some("2027-10-19 10:00"));
+        assert_eq!(p("24.12").as_deref(), Some("2026-12-24 10:00"));
+        assert_eq!(p("18.30").as_deref(), Some("2026-12-02 18:30"));
+        assert_eq!(p("9.45").as_deref(), Some("2026-12-03 09:45"));
+        assert_eq!(p("18:30").as_deref(), Some("2026-12-02 18:30"));
     }
 
     #[test]
@@ -281,6 +316,8 @@ mod tests {
         assert_eq!((dt.format("%d %H:%M").to_string(), body.as_str()), ("02 16:00".into(), "Call Alex"));
         let (dt, body) = split_when_and_text("+30m stretch", "en", now());
         assert_eq!((dt.format("%H:%M").to_string(), body.as_str()), ("14:30".into(), "stretch"));
+        let (dt, body) = split_when_and_text("19.10 call mom", "ru", now());
+        assert_eq!((dt.format("%Y-%m-%d %H:%M").to_string(), body.as_str()), ("2027-10-19 10:00".into(), "call mom"));
         let (dt, body) = split_when_and_text("buy milk", "en", now());
         assert_eq!((dt.format("%H:%M").to_string(), body.as_str()), ("15:00".into(), "buy milk"));
     }
