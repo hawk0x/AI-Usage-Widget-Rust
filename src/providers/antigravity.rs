@@ -16,7 +16,7 @@ use crate::i18n::{tr, tr_fmt};
 use crate::jsonl::{read_file_tail_lines, JsonlStatsCache};
 use crate::providers::{find_exe_on_path, format_model_short_name, run_cli_probe, ProbeResult, ProcEntry, ProviderSnapshot};
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+use crate::win32::CREATE_NO_WINDOW;
 
 #[derive(Clone, Debug, Default)]
 pub struct AgQuotaGroup {

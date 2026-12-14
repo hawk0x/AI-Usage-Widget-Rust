@@ -1,6 +1,7 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 mod advisor;
+mod app_input;
 mod card_ui;
 mod clawd;
 mod clawd_session;
@@ -19,6 +20,7 @@ mod providers;
 mod render;
 mod settings_ui;
 mod skins;
+mod smoke;
 mod scenes;
 mod sky;
 mod theme;
@@ -64,6 +66,7 @@ use crate::tray::{
     CMD_TRAY_EXIT, CMD_TRAY_OPEN_FOLDER, CMD_TRAY_RESET_POS, CMD_TRAY_SETTINGS, CMD_TRAY_TOGGLE,
     MASCOT_MENU_ACTS, MASCOT_MENU_MOODS, MASCOT_MENU_SKY, WM_TRAYICON,
 };
+use crate::smoke::ClickAll;
 use crate::win32::{
     compute_flyout_position, compute_taskbar_pill_target, create_layered_window,
     init_dpi_awareness, open_url_or_path, register_window_class, set_window_visible,
@@ -182,28 +185,10 @@ impl AppRuntime {
         self.history.update_from_snapshots(&self.providers.snapshots);
         self.tray.check_limit_alerts(&self.cfg, &self.providers.snapshots);
 
-        // Pick focused app
-        let active_ids: Vec<String> = self
-            .providers
-            .active_snapshots()
-            .iter()
-            .map(|s| s.id.clone())
-            .collect();
-        let is_enabled = |p: &ProvidersManager, id: &str| p.get(id).is_some_and(|s| s.enabled);
-        if self.pinned_idle_app.as_deref().is_some_and(|pin| !is_enabled(&self.providers, pin)) {
-            self.pinned_idle_app = None;
-        }
-        if let Some(ref pin) = self.pinned_idle_app {
-            self.focused_app = pin.clone();
-        } else if !active_ids.is_empty() && !active_ids.contains(&self.focused_app) {
-            self.focused_app = active_ids[0].clone();
-        }
-        // An app turned off in Settings is not shown: the card moves to one still on
-        if !is_enabled(&self.providers, &self.focused_app) {
-            if let Some(first_on) = self.providers.snapshots.iter().find(|s| s.enabled) {
-                self.focused_app = first_on.id.clone();
-            }
-        }
+        let (focused, pinned) =
+            pick_focused_app(&self.providers.snapshots, &self.focused_app, self.pinned_idle_app.as_deref());
+        self.focused_app = focused;
+        self.pinned_idle_app = pinned;
 
         let status_page = self
             .providers
@@ -645,95 +630,6 @@ impl AppRuntime {
         self.render_panel(!was_open);
     }
 
-    /// Smoke-test animation capture: AIW_FRAMES_DIR gets card-NNN.bmp and pill-NNN.bmp
-    /// for AIW_FRAMES_N ticks (default 40), after AIW_FRAMES_SKIP ticks.
-    fn capture_frame(&mut self) {
-        if !self.smoke {
-            return;
-        }
-        let Ok(dir) = std::env::var("AIW_FRAMES_DIR") else { return };
-        let n: u32 = std::env::var("AIW_FRAMES_N").ok().and_then(|s| s.parse().ok()).unwrap_or(40);
-        let skip: u32 = std::env::var("AIW_FRAMES_SKIP").ok().and_then(|s| s.parse().ok()).unwrap_or(10);
-        self.frames_done += 1;
-        if self.frames_done <= skip || self.frames_done > skip + n {
-            return;
-        }
-        let k = self.frames_done - skip;
-        let d = std::path::Path::new(&dir);
-        if self.flyout_open {
-            let _ = self.card_surf.save_bmp(&d.join(format!("card-{:03}.bmp", k)));
-        }
-        let _ = self.pill_surf.save_bmp(&d.join(format!("pill-{:03}.bmp", k)));
-    }
-
-    fn click_all_step(&mut self) {
-        let Some(mut ca) = self.click_all.take() else { return };
-        if !self.settings_ui.open {
-            self.open_settings();
-            self.click_all = Some(ca);
-            return;
-        }
-        // AIW_CLICK_ONLY=<id>: just that control (also the ones that open folders and links)
-        let only = std::env::var("AIW_CLICK_ONLY").ok();
-        let skip = |id: &str| match &only {
-            Some(o) => id != o,
-            None => id.starts_with("set:open_") || id == "set:github_orig" || id == "set:close" || id == "set:save" || id == "set:drag" || id.starts_with("set:tab:"),
-        };
-        let scale = self.dialog_scale(self.settings_hwnd);
-        let tab = self.settings_ui.tab;
-        let next = self
-            .settings_surf
-            .hits
-            .iter()
-            .find(|h| !skip(&h.id) && !ca.done.contains(&format!("{}|{}", tab, h.id)))
-            .map(|h| (h.id.clone(), h.rect));
-        match next {
-            Some((id, r)) => {
-                ca.done.insert(format!("{}|{}", tab, id));
-                ca.clicks += 1;
-                crate::log::write_widget_log("clickall", &format!("{} {}", tab, id));
-                let (x, y) = (((r.x + r.w / 2.0) * scale) as i32, ((r.y + r.h / 2.0) * scale) as i32);
-                self.on_mouse_move(self.settings_hwnd, x, y);
-                self.on_mouse_up(self.settings_hwnd, x, y);
-                if !self.settings_ui.open {
-                    self.open_settings();
-                }
-                if self.settings_ui.tab != tab {
-                    // A control that switched tabs: go back to the one being worked through
-                    let back = format!("set:tab:{}", tab);
-                    let root = self.root_dir.clone();
-                    self.settings_ui.handle_click(&back, &mut self.cfg, &root);
-                    self.render_settings(false);
-                }
-            }
-            None if ca.scrolls < 8 && self.settings_ui.scroll_y < self.settings_ui.max_scroll => {
-                ca.scrolls += 1;
-                self.settings_ui.scroll(-260.0);
-                self.render_settings(false);
-            }
-            None => {
-                // This tab is done: the next one
-                let tabs: Vec<String> = self.settings_surf.hits.iter().filter(|h| h.id.starts_with("set:tab:")).map(|h| h.id.clone()).collect();
-                ca.tab_idx += 1;
-                ca.scrolls = 0;
-                match tabs.get(ca.tab_idx) {
-                    Some(t) => {
-                        let root = self.root_dir.clone();
-                        self.settings_ui.handle_click(t, &mut self.cfg, &root);
-                        self.settings_ui.scroll_y = 0.0;
-                        self.render_settings(false);
-                    }
-                    None => {
-                        crate::log::write_widget_log("clickall", &format!("done: {} clicks", ca.clicks));
-                        self.shutdown();
-                        return;
-                    }
-                }
-            }
-        }
-        self.click_all = Some(ca);
-    }
-
     fn on_anim_tick(&mut self) {
         if self.click_all.is_some() {
             self.click_all_step();
@@ -786,407 +682,6 @@ impl AppRuntime {
         self.capture_frame();
     }
 
-    fn handle_tray_command(&mut self, cmd: u32) {
-        match cmd {
-            CMD_TRAY_TOGGLE => self.toggle_flyout(),
-            CMD_TRAY_SETTINGS => self.open_settings(),
-            CMD_TRAY_RESET_POS => {
-                self.cfg.pill_left = None;
-                self.cfg.pill_top = None;
-                self.cfg.flyout_left = None;
-                self.cfg.flyout_top = None;
-                self.cfg_store.save(&self.cfg);
-                self.sync_dock_flags();
-                self.render_pill();
-                if self.flyout_open {
-                    self.render_card(true);
-                }
-            }
-            CMD_TRAY_OPEN_FOLDER => open_url_or_path(&self.root_dir.to_string_lossy()),
-            CMD_TRAY_EXIT => self.shutdown(),
-            _ => {}
-        }
-    }
-
-    fn handle_mascot_menu(&mut self) {
-        let app_id = self.focused_app.clone();
-        let skins = skins_for_app(&self.root_dir, &self.cfg, &app_id);
-        let cur_skin = self.cfg.app(&app_id).skin.clone();
-        let cmd = self.tray.show_mascot_menu(
-            &self.cfg.language,
-            &app_id,
-            &skins,
-            &cur_skin,
-            self.mascot.force_mood,
-        );
-        if cmd == 0 {
-            return;
-        }
-        if cmd == CMD_TRAY_SETTINGS {
-            self.open_settings();
-            return;
-        }
-        if cmd >= CMD_SKIN_BASE && cmd < CMD_ACT_BASE {
-            let idx = (cmd - CMD_SKIN_BASE) as usize;
-            if let Some((_, sk)) = skins.get_index(idx) {
-                self.cfg.app_mut(&app_id).skin = sk.id.clone();
-                self.cfg_store.save(&self.cfg);
-            }
-        } else if cmd >= CMD_ACT_BASE && cmd < CMD_MOOD_BASE {
-            let idx = (cmd - CMD_ACT_BASE) as usize;
-            if let Some(&act) = MASCOT_MENU_ACTS.get(idx) {
-                self.mascot.start_act(act);
-            }
-        } else if cmd >= CMD_MOOD_BASE && cmd < CMD_SKY_BASE {
-            let idx = (cmd - CMD_MOOD_BASE) as usize;
-            if let Some(&md) = MASCOT_MENU_MOODS.get(idx) {
-                self.mascot.force_mood = if md == "auto" { None } else { Some(md) };
-            }
-        } else if cmd >= CMD_SKY_BASE {
-            let idx = (cmd - CMD_SKY_BASE) as usize;
-            if let Some(&(_, tag)) = MASCOT_MENU_SKY.get(idx) {
-                if tag == "live" {
-                    self.sky.set_preview(None, None);
-                } else if let Some(ph) = tag.strip_prefix("p:") {
-                    let cur_wx = self.sky.force_wx;
-                    self.sky.set_preview(Some(ph), cur_wx);
-                } else if let Some(wx_s) = tag.strip_prefix("w:") {
-                    if let Ok(code) = wx_s.parse::<i32>() {
-                        let cur_ph = self.sky.force_phase.clone();
-                        self.sky.set_preview(cur_ph.as_deref(), Some(code));
-                    }
-                }
-            }
-        }
-    }
-
-    fn on_mouse_down(&mut self, hwnd: HWND, x: i32, y: i32) {
-        let target_opt = if hwnd == self.pill_hwnd {
-            Some(DragTarget::Pill)
-        } else if hwnd == self.card_hwnd {
-            let scale = self.card_scale();
-            let hit = self.card_surf.hit_test(x, y, scale).map(|h| h.id.clone());
-            if matches!(hit.as_deref(), None | Some("card:drag") | Some("card:noop")) {
-                Some(DragTarget::Card)
-            } else {
-                None
-            }
-        } else if hwnd == self.settings_hwnd {
-            let scale = self.dialog_scale(hwnd);
-            let hit = self.settings_surf.hit_test(x, y, scale).map(|h| h.id.clone());
-            if hit.as_deref() == Some("set:drag") {
-                Some(DragTarget::Settings)
-            } else {
-                None
-            }
-        } else if hwnd == self.panel_hwnd {
-            let scale = self.dialog_scale(hwnd);
-            let hit = self.panel_surf.hit_test(x, y, scale).map(|h| h.id.clone());
-            if hit.as_deref() == Some("pnl:drag") {
-                Some(DragTarget::Panel)
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-
-        if let Some(target) = target_opt {
-            unsafe {
-                let mut cur = POINT::default();
-                let mut wr = RECT::default();
-                if GetCursorPos(&mut cur).is_ok() && GetWindowRect(hwnd, &mut wr).is_ok() {
-                    let _ = SetCapture(hwnd);
-                    self.drag = Some(DragState {
-                        target,
-                        hwnd,
-                        start_cursor: cur,
-                        start_win: (wr.left, wr.top),
-                        moved: false,
-                    });
-                }
-            }
-        }
-    }
-
-    fn on_mouse_move(&mut self, hwnd: HWND, x: i32, y: i32) {
-        if let Some(ref mut d) = self.drag {
-            if d.hwnd == hwnd {
-                unsafe {
-                    let mut cur = POINT::default();
-                    if GetCursorPos(&mut cur).is_ok() {
-                        let dx = cur.x - d.start_cursor.x;
-                        let dy = cur.y - d.start_cursor.y;
-                        if dx.abs() > 3 || dy.abs() > 3 {
-                            d.moved = true;
-                        }
-                        if d.moved {
-                            let nx = d.start_win.0 + dx;
-                            let ny = d.start_win.1 + dy;
-                            let _ = SetWindowPos(
-                                hwnd,
-                                HWND_TOPMOST,
-                                nx,
-                                ny,
-                                0,
-                                0,
-                                SWP_NOSIZE | SWP_NOACTIVATE,
-                            );
-                            if d.target == DragTarget::Pill {
-                                self.pill_dock.enabled.store(false, Ordering::Relaxed);
-                            }
-                        }
-                    }
-                }
-                return;
-            }
-        }
-
-        if hwnd == self.pill_hwnd {
-            let scale = self.pill_scale();
-            let hand = self
-                .pill_surf
-                .hit_test(x, y, scale)
-                .map(|h| h.hand_cursor)
-                .unwrap_or(false);
-            self.want_hand_cursor = hand;
-        } else if hwnd == self.card_hwnd {
-            let scale = self.card_scale();
-            let lx = x as f32 / scale;
-            let ly = y as f32 / scale;
-            self.card_mouse_over = true;
-            self.mascot.idle_since = Instant::now();
-
-            if self.card_layout.mascot_area.contains(lx, ly) {
-                self.card_mouse_in_mascot = Some(lx - self.card_layout.mascot_area.x);
-            } else {
-                self.card_mouse_in_mascot = None;
-            }
-
-            if let Some(hc) = self.card_layout.hist_chart {
-                if hc.contains(lx, ly) {
-                    self.card_hist_hover_x = Some(lx - hc.x);
-                } else {
-                    self.card_hist_hover_x = None;
-                }
-            } else {
-                self.card_hist_hover_x = None;
-            }
-
-            if let Some(hit) = self.card_surf.hit_test(x, y, scale) {
-                self.want_hand_cursor = hit.hand_cursor;
-                self.card_hover_tip = if hit.tooltip.is_empty() {
-                    None
-                } else {
-                    Some((hit.tooltip.clone(), lx, ly))
-                };
-            } else {
-                self.want_hand_cursor = false;
-                self.card_hover_tip = None;
-            }
-        } else if hwnd == self.settings_hwnd {
-            let scale = self.dialog_scale(hwnd);
-            let lx = x as f32 / scale;
-            let ly = y as f32 / scale;
-            let prev_hov = self.settings_ui.hovered_id.clone();
-            if let Some(hit) = self.settings_surf.hit_test(x, y, scale) {
-                self.want_hand_cursor = hit.hand_cursor;
-                self.settings_ui.hovered_id = hit.id.clone();
-                self.settings_hover_tip = if hit.tooltip.is_empty() {
-                    None
-                } else {
-                    Some((hit.tooltip.clone(), lx, ly))
-                };
-            } else {
-                self.want_hand_cursor = false;
-                self.settings_ui.hovered_id.clear();
-                self.settings_hover_tip = None;
-            }
-            if self.settings_ui.hovered_id != prev_hov || self.settings_hover_tip.is_some() {
-                self.render_settings(false);
-            }
-        } else if hwnd == self.popup_hwnd {
-            let scale = self.dialog_scale(hwnd);
-            self.want_hand_cursor = self.popup_surf.hit_test(x, y, scale).map(|h| h.hand_cursor).unwrap_or(false);
-        } else if hwnd == self.panel_hwnd {
-            let scale = self.dialog_scale(hwnd);
-            self.want_hand_cursor = self
-                .panel_surf
-                .hit_test(x, y, scale)
-                .map(|h| h.hand_cursor)
-                .unwrap_or(false);
-        }
-    }
-
-    fn on_mouse_up(&mut self, hwnd: HWND, x: i32, y: i32) {
-        if let Some(d) = self.drag.take() {
-            unsafe {
-                let _ = ReleaseCapture();
-            }
-            if d.moved {
-                unsafe {
-                    let mut wr = RECT::default();
-                    if GetWindowRect(d.hwnd, &mut wr).is_ok() {
-                        match d.target {
-                            DragTarget::Pill => {
-                                self.cfg.pill_left = Some(wr.left as f64);
-                                self.cfg.pill_top = Some(wr.top as f64);
-                                self.cfg_store.save(&self.cfg);
-                                self.sync_dock_flags();
-                            }
-                            DragTarget::Card => {
-                                self.cfg.flyout_left = Some(wr.left as f64);
-                                self.cfg.flyout_top = Some(wr.top as f64);
-                                self.cfg_store.save(&self.cfg);
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                return;
-            }
-        }
-
-        if hwnd == self.pill_hwnd {
-            let scale = self.pill_scale();
-            if let Some(hit_id) = self.pill_surf.hit_test(x, y, scale).map(|h| h.id.clone()) {
-                if hit_id == "pill:toggle" {
-                    self.toggle_flyout();
-                } else if let Some(aid) = hit_id.strip_prefix("pill:app:") {
-                    self.pinned_idle_app = None;
-                    if self.focused_app == aid && self.flyout_open {
-                        self.toggle_flyout();
-                    } else {
-                        self.focused_app = aid.to_string();
-                        if !self.flyout_open {
-                            self.flyout_open = true;
-                            self.render_card(true);
-                        } else {
-                            self.render_card(false);
-                        }
-                        self.render_pill();
-                    }
-                }
-            }
-        } else if hwnd == self.card_hwnd {
-            let scale = self.card_scale();
-            let Some(hit_id) = self.card_surf.hit_test(x, y, scale).map(|h| h.id.clone()) else {
-                return;
-            };
-            if hit_id == "card:exit" {
-                self.shutdown();
-            } else if hit_id == "card:hide" {
-                self.toggle_flyout();
-            } else if hit_id == "card:toggle" {
-                self.cfg.expanded = !self.cfg.expanded;
-                self.cfg_store.save(&self.cfg);
-                if self.cfg.expanded && self.focused_app == "claude" {
-                    self.history.maybe_scan_projects();
-                }
-                self.render_card(false);
-            } else if hit_id == "card:settings" {
-                self.open_settings();
-            } else if hit_id == "card:panel" {
-                self.open_panel();
-            } else if hit_id == "card:mascot" {
-                let order = self.cfg.pet_order.clone();
-                self.mascot.click(&order);
-                self.render_card(false);
-            } else if hit_id == "card:claude_update" {
-                self.online.start_claude_update();
-            } else if hit_id == "card:widget_update" {
-                if let Some(rel) = self.online.widget_release() {
-                    if !self.smoke {
-                        self.online.start_widget_update(&rel);
-                    }
-                }
-                self.render_card(false);
-            } else if let Some(aid) = hit_id.strip_prefix("card:tab:") {
-                self.pinned_idle_app = None;
-                self.focused_app = aid.to_string();
-                self.update_tray_from_focused();
-                self.render_card(false);
-                self.render_pill();
-            } else if let Some(aid) = hit_id.strip_prefix("card:peek:") {
-                self.pinned_idle_app = Some(aid.to_string());
-                self.focused_app = aid.to_string();
-                self.render_card(false);
-            } else if let Some(url) = hit_id.strip_prefix("card:url:") {
-                open_url_or_path(url);
-            }
-        } else if hwnd == self.settings_hwnd {
-            let scale = self.dialog_scale(hwnd);
-            if let Some(hit_id) = self.settings_surf.hit_test(x, y, scale).map(|h| h.id.clone()) {
-                let root = self.root_dir.clone();
-                let (changed, closed, scan_pc) =
-                    self.settings_ui.handle_click(&hit_id, &mut self.cfg, &root);
-                if scan_pc {
-                    self.panel_ui.scan_pc_now(&self.cfg);
-                    self.open_panel();
-                    self.panel_ui.tab = "tips";
-                    self.render_panel(false);
-                }
-                if changed {
-                    self.cfg_store.save(&self.cfg);
-                    self.sync_dock_flags();
-                    self.refresh_telemetry();
-                    self.render_pill();
-                    if self.flyout_open {
-                        self.render_card(false);
-                    }
-                }
-                if closed {
-                    set_window_visible(self.settings_hwnd, false, true, false);
-                } else {
-                    self.render_settings(false);
-                }
-            }
-        } else if hwnd == self.popup_hwnd {
-            let scale = self.dialog_scale(hwnd);
-            if let Some(hit_id) = self.popup_surf.hit_test(x, y, scale).map(|h| h.id.clone()) {
-                match self.panel_ui.handle_popup_click(&hit_id, &self.cfg) {
-                    crate::panel::PopupAction::OpenReminders => {
-                        self.render_popups();
-                        self.open_panel();
-                    }
-                    crate::panel::PopupAction::Redraw => {
-                        self.render_popups();
-                        if self.panel_ui.open {
-                            self.render_panel(false);
-                        }
-                    }
-                    crate::panel::PopupAction::None => {}
-                }
-            }
-        } else if hwnd == self.panel_hwnd {
-            let scale = self.dialog_scale(hwnd);
-            if let Some(hit_id) = self.panel_surf.hit_test(x, y, scale).map(|h| h.id.clone()) {
-                let closed = self.panel_ui.handle_click(&hit_id, &self.cfg);
-                if closed {
-                    set_window_visible(self.panel_hwnd, false, true, false);
-                } else {
-                    self.render_panel(false);
-                }
-            }
-        }
-    }
-
-    fn on_right_up(&mut self, hwnd: HWND, x: i32, y: i32) {
-        if hwnd == self.pill_hwnd {
-            let cmd = self.tray.show_tray_menu(&self.cfg.language);
-            self.handle_tray_command(cmd);
-        } else if hwnd == self.card_hwnd {
-            let scale = self.card_scale();
-            let hit = self.card_surf.hit_test(x, y, scale).map(|h| h.id.clone());
-            if hit.as_deref() == Some("card:mascot") {
-                self.handle_mascot_menu();
-            } else {
-                let cmd = self.tray.show_tray_menu(&self.cfg.language);
-                self.handle_tray_command(cmd);
-            }
-        }
-    }
-
     fn shutdown(&mut self) {
         self.cfg_store.save(&self.cfg);
         unsafe {
@@ -1200,6 +695,33 @@ impl AppRuntime {
             PostQuitMessage(0);
         }
     }
+}
+
+/// Which app the card shows after a refresh: the app pinned by peeking at it while it
+/// is idle, else the current one if still active, else the first active app. An app
+/// turned off in Settings is never shown (nor stays pinned): the first one still on is.
+/// Returns (focused, pinned).
+fn pick_focused_app(
+    snapshots: &[crate::providers::ProviderSnapshot],
+    current: &str,
+    pinned: Option<&str>,
+) -> (String, Option<String>) {
+    let is_enabled = |id: &str| snapshots.iter().any(|s| s.id == id && s.enabled);
+    let pinned = pinned.filter(|p| is_enabled(p)).map(str::to_string);
+    let mut focused = current.to_string();
+    if let Some(ref pin) = pinned {
+        focused = pin.clone();
+    } else if !snapshots.iter().any(|s| s.id == focused && s.enabled && s.active) {
+        if let Some(first_active) = snapshots.iter().find(|s| s.enabled && s.active) {
+            focused = first_active.id.clone();
+        }
+    }
+    if !is_enabled(&focused) {
+        if let Some(first_on) = snapshots.iter().find(|s| s.enabled) {
+            focused = first_on.id.clone();
+        }
+    }
+    (focused, pinned)
 }
 
 fn compute_dialog_pos(card_hwnd: HWND, pill_hwnd: HWND, w: i32, h: i32) -> (i32, i32) {
@@ -1601,13 +1123,4 @@ fn main() {
     unsafe {
         CoUninitialize();
     }
-}
-
-/// Smoke-test driver state for AIW_CLICK_ALL (see AppRuntime::click_all_step).
-#[derive(Default)]
-struct ClickAll {
-    done: std::collections::HashSet<String>,
-    tab_idx: usize,
-    scrolls: u32,
-    clicks: u32,
 }

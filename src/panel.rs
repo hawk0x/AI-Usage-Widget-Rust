@@ -24,7 +24,7 @@ use crate::render::{Canvas, FontWeightKind, RectF, TextAlign};
 use crate::theme::Color;
 use crate::win32::open_url_or_path;
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+use crate::win32::CREATE_NO_WINDOW;
 pub const PANEL_DIP_W: f32 = 388.0;
 pub const PANEL_DIP_H: f32 = 476.0;
 

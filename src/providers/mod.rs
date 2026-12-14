@@ -246,7 +246,6 @@ pub enum ProbeResult {
 /// stays stuck. `on_start` gets the pid as soon as the process exists.
 pub fn run_cli_probe(cmd: &mut std::process::Command, timeout: std::time::Duration, on_start: impl FnOnce(u32)) -> ProbeResult {
     use std::io::Read;
-    use std::os::windows::process::CommandExt;
     use std::process::Stdio;
     use std::sync::mpsc;
     use std::time::Instant;
@@ -273,19 +272,11 @@ pub fn run_cli_probe(cmd: &mut std::process::Command, timeout: std::time::Durati
     drop(tx);
 
     let start = Instant::now();
-    let kill_tree = |pid: u32| {
-        let _ = std::process::Command::new("taskkill.exe")
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
-            .status();
-    };
     loop {
         match child.try_wait() {
             Ok(Some(_)) | Err(_) => break,
             Ok(None) if start.elapsed() > timeout => {
-                kill_tree(child.id());
+                crate::win32::kill_process_tree(child.id());
                 let _ = child.kill();
                 let _ = child.wait();
                 return ProbeResult::TimedOut;

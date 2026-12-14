@@ -18,7 +18,7 @@ use serde_json::Value;
 use crate::config::{user_home_dir, Config};
 use crate::providers::SessionInfo;
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+use crate::win32::CREATE_NO_WINDOW;
 const REMOTE_KEEP: usize = 40;
 
 pub fn session_name(cfg: &Config) -> String {
@@ -222,7 +222,7 @@ impl ClawdSessionKeeper {
             let old = std::mem::replace(&mut self.started_name, name.clone());
             for s in sessions {
                 if s.name == old && same_dir(&s.cwd, home) && s.pid != 0 {
-                    kill_tree(s.pid);
+                    crate::win32::kill_process_tree(s.pid);
                 }
             }
             self.launched = None;
@@ -240,7 +240,7 @@ impl ClawdSessionKeeper {
                 self.rc_retry += 1;
                 crate::log::write_widget_log("clawd session", if self.rc_retry >= 3 { "Remote Control lost, giving up until restart" } else { "Remote Control lost, restarting" });
                 if self.rc_retry < 3 {
-                    kill_tree(mine.pid);
+                    crate::win32::kill_process_tree(mine.pid);
                     self.launched = None;
                 }
                 return;
@@ -279,14 +279,6 @@ fn same_dir(cwd: &str, home: &Path) -> bool {
     !cwd.is_empty() && cwd.trim_end_matches('\\').eq_ignore_ascii_case(home.to_string_lossy().trim_end_matches('\\'))
 }
 
-fn kill_tree(pid: u32) {
-    let _ = Command::new("taskkill.exe")
-        .args(["/PID", &pid.to_string(), "/T", "/F"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .status();
-}
 
 // ----------------------------------------------------------- the phone feed ----
 
