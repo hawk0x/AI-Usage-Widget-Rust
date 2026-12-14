@@ -314,3 +314,69 @@ fn test_cli_probe_reads_large_output_without_stalling() {
     }
     assert!(start.elapsed() < std::time::Duration::from_secs(25));
 }
+
+#[test]
+fn test_codex_provider_reads_limits_across_sessions() {
+    use crate::config::Config;
+    use crate::providers::codex::CodexProvider;
+    let dir = std::env::temp_dir().join(format!("aiw-rust-test-codex-{}", std::process::id()));
+    let day = dir.join("2026").join("12").join("11");
+    let _ = std::fs::create_dir_all(&day);
+    let now = chrono::Local::now().timestamp();
+
+    // An earlier session: the 5h window has since reset, the week has not
+    let old = day.join("rollout-old.jsonl");
+    std::fs::write(
+        &old,
+        format!(
+            "{{\"type\":\"turn_context\",\"payload\":{{\"model\":\"gpt-5-codex\"}}}}\n\
+             {{\"type\":\"event_msg\",\"payload\":{{\"type\":\"token_count\",\"info\":{{\"total_token_usage\":{{\"input_tokens\":800,\"output_tokens\":200,\"total_tokens\":1000}}}},\"rate_limits\":{{\"primary\":{{\"used_percent\":91.0,\"resets_at\":{}}},\"secondary\":{{\"used_percent\":40.0,\"resets_at\":{}}}}}}}}}\n\
+             {{\"type\":\"event_msg\",\"payload\":{{\"type\":\"token_count\",\"info\":{{\"total_token_usage\":{{\"input_tokens\":2400,\"output_tokens\":600,\"total_tokens\":3000}}}}}}}}\n",
+            now - 600,
+            now + 3 * 86400
+        ),
+    )
+    .unwrap();
+    let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    std::fs::File::options().write(true).open(&old).unwrap().set_modified(hour_ago).unwrap();
+
+    let cfg = Config::default();
+    let mut cache = JsonlStatsCache::default();
+    let snap = CodexProvider::new().collect_from(&cfg, &[], &mut cache, &dir);
+    assert!(!snap.is_estimate);
+    assert_eq!(snap.pct_5h, Some(0)); // reset since: not the stale 91
+    assert_eq!(snap.pct_week, Some(40));
+    assert_eq!(snap.display_num, "0");
+
+    // A new session with no reply yet: the limits still come from the earlier one
+    std::fs::write(day.join("rollout-new.jsonl"), "{\"type\":\"session_meta\",\"payload\":{}}\n").unwrap();
+    let snap = CodexProvider::new().collect_from(&cfg, &[], &mut cache, &dir);
+    assert!(!snap.is_estimate);
+    assert_eq!(snap.pct_week, Some(40));
+    assert!(snap.day_line1.contains("3k") || snap.day_line1.contains("3.0k"), "{}", snap.day_line1);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_card_shows_an_enabled_app() {
+    use crate::providers::ProviderSnapshot;
+    let snap = |id: &str, enabled: bool, active: bool| {
+        let mut s = ProviderSnapshot::disabled(id, "", "", "");
+        s.enabled = enabled;
+        s.active = active;
+        s
+    };
+    let pick = |snaps: &[ProviderSnapshot], cur: &str, pin: Option<&str>| crate::pick_focused_app(snaps, cur, pin);
+
+    let all_idle = [snap("claude", true, false), snap("codex", true, false)];
+    assert_eq!(pick(&all_idle, "codex", None), ("codex".into(), None)); // idle: stays put
+
+    let codex_active = [snap("claude", true, false), snap("codex", true, true)];
+    assert_eq!(pick(&codex_active, "claude", None), ("codex".into(), None)); // follows activity
+    assert_eq!(pick(&codex_active, "claude", Some("claude")), ("claude".into(), Some("claude".into()))); // pinned
+
+    let claude_off = [snap("claude", false, false), snap("codex", true, false)];
+    assert_eq!(pick(&claude_off, "claude", None), ("codex".into(), None));
+    assert_eq!(pick(&claude_off, "claude", Some("claude")), ("codex".into(), None)); // pin dropped
+}

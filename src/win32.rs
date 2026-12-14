@@ -493,3 +493,18 @@ pub fn open_url_or_path(target: &str) {
         );
     }
 }
+
+/// Process creation flag: no console window for a CLI started in the background.
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Ends a process and every process it started (a `.cmd` shim's node child, a
+/// script's PowerShell): `taskkill /T /F`.
+pub fn kill_process_tree(pid: u32) {
+    use std::os::windows::process::CommandExt;
+    let _ = std::process::Command::new("taskkill.exe")
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .status();
+}

@@ -31,7 +31,7 @@ use serde_json::{json, Value};
 use crate::config::Config;
 use crate::i18n::{tr, tr_fmt};
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+use crate::win32::CREATE_NO_WINDOW;
 pub const CHAT_KEEP: usize = 60;
 const AUTO_CHAIN_MAX: u32 = 3;
 const TASK_HISTORY_KEEP: usize = 20;
@@ -804,7 +804,7 @@ impl Job {
                         break s.code().unwrap_or(-1);
                     }
                     if timeout.map(|t| start.elapsed() > t).unwrap_or(false) {
-                        kill_tree(child.id());
+                        crate::win32::kill_process_tree(child.id());
                         timed_out = true;
                         let _ = child.wait();
                         break -1;
@@ -833,19 +833,11 @@ impl Job {
     pub fn stop(&self) {
         let p = self.pid.load(Ordering::SeqCst);
         if p != 0 {
-            kill_tree(p);
+            crate::win32::kill_process_tree(p);
         }
     }
 }
 
-fn kill_tree(pid: u32) {
-    let _ = Command::new("taskkill.exe")
-        .args(["/PID", &pid.to_string(), "/T", "/F"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .status();
-}
 
 /// The `result` object of `claude -p --output-format json`.
 pub fn read_result(stdout: &str) -> Option<Value> {

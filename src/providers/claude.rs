@@ -18,7 +18,7 @@ use crate::providers::{
     ProcEntry, ProviderSnapshot, SessionInfo,
 };
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+use crate::win32::CREATE_NO_WINDOW;
 
 #[derive(Clone, Debug)]
 pub struct ClaudeModelWeek {

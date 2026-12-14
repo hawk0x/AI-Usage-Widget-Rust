@@ -21,7 +21,7 @@ use crate::i18n::{tr, tr_fmt};
 use crate::providers::{find_exe_on_path, SessionInfo};
 use crate::theme::{parse_hex_or, Color};
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+use crate::win32::CREATE_NO_WINDOW;
 pub const CLAUDE_CHANGELOG_PAGE: &str = "https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md";
 
 #[derive(Clone, Debug)]

@@ -91,11 +91,22 @@ impl CodexProvider {
         procs: &[ProcEntry],
         jsonl_cache: &mut JsonlStatsCache,
     ) -> ProviderSnapshot {
+        let sess_dir = user_home_dir().join(".codex").join("sessions");
+        self.collect_from(cfg, procs, jsonl_cache, &sess_dir)
+    }
+
+    /// `collect` with Codex's session logs read from `sess_dir` (~/.codex/sessions).
+    pub fn collect_from(
+        &mut self,
+        cfg: &Config,
+        procs: &[ProcEntry],
+        jsonl_cache: &mut JsonlStatsCache,
+        sess_dir: &std::path::Path,
+    ) -> ProviderSnapshot {
         let lang = &cfg.language;
         let now = Local::now();
         let now_sys = SystemTime::now();
         let cooldown_min = cfg.active_cooldown_minutes;
-        let sess_dir = user_home_dir().join(".codex").join("sessions");
 
         // Strictly check exact `codex.exe` (ignores `codex-windows-sandbox-service.exe`!)
         let codex_procs = procs
@@ -113,7 +124,7 @@ impl CodexProvider {
 
         if sess_dir.is_dir() {
             let mut files = Vec::new();
-            walk_jsonl_files(&sess_dir, &mut files);
+            walk_jsonl_files(sess_dir, &mut files);
             files.sort_by(|a, b| b.1.cmp(&a.1));
 
             if let Some((newest, mtime)) = files.first() {
