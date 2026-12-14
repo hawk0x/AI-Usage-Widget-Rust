@@ -1,0 +1,71 @@
+# Publishes a release of the version in Cargo.toml.
+#
+# To release: bump the version in Cargo.toml (and assets/app.rc), write
+# release-notes/<version>.md, push to main, then on GitHub open
+# Actions > Release > Run workflow. (Pushing a tag v<version> does the same.)
+#
+# It builds and tests on Windows (the CI workflow), then creates the release
+# v<version> with ai-usage-widget.exe (what the widget's self-update downloads)
+# and AIUsageWidget-Rust-<version>.zip.
+name: Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version and tag
+        id: ver
+        run: |
+          ver=$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' Cargo.toml | head -1)
+          tag="v$ver"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "$tag" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match Cargo.toml's version $ver"
+            exit 1
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "::error::Release $tag already exists: bump the version in Cargo.toml first"
+            exit 1
+          fi
+          grep -q "\"$ver\"" assets/app.rc || { echo "::error::assets/app.rc is not at version $ver"; exit 1; }
+          echo "ver=$ver" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: widget
+          path: dist
+
+      - name: Create the release
+        run: |
+          notes="release-notes/${{ steps.ver.outputs.ver }}.md"
+          if [ -f "$notes" ]; then notes_arg=(--notes-file "$notes"); else notes_arg=(--generate-notes); fi
+          gh release create "${{ steps.ver.outputs.tag }}" \
+            --target "$GITHUB_SHA" \
+            --title "AI Usage Widget (Rust) ${{ steps.ver.outputs.ver }}" \
+            "${notes_arg[@]}" \
+            dist/ai-usage-widget.exe \
+            "dist/AIUsageWidget-Rust-${{ steps.ver.outputs.ver }}.zip"
+        env:
+          GH_TOKEN: ${{ github.token }}

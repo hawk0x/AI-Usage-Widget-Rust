@@ -1,0 +1,90 @@
+# Builds, tests and smoke-runs the widget on Windows for every push and pull request.
+# The release workflow runs this too, and publishes the files it packages.
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+    tags-ignore: ["**"]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      TARGET: x86_64-pc-windows-gnu
+    steps:
+      - uses: actions/checkout@v4
+
+      # MinGW: the linker for the GNU target, and windres for the icon (build.rs)
+      - uses: msys2/setup-msys2@v2
+        id: msys2
+        with:
+          msystem: MINGW64
+          update: false
+          install: mingw-w64-x86_64-gcc mingw-w64-x86_64-binutils
+      - name: Put MinGW on PATH
+        shell: pwsh
+        run: Add-Content $env:GITHUB_PATH "${{ steps.msys2.outputs.msys2-location }}\mingw64\bin"
+
+      - name: Rust toolchain
+        shell: pwsh
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add $env:TARGET
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+
+      - name: Unit tests
+        shell: pwsh
+        run: cargo test --target $env:TARGET
+
+      - name: Release build
+        shell: pwsh
+        run: cargo build --release --target $env:TARGET
+
+      - name: Smoke run (starts the widget offline, then it exits by itself)
+        shell: pwsh
+        run: |
+          $env:AIW_SMOKE = '1'
+          $env:AIW_SMOKE_MS = '3000'
+          $exe = "target\$env:TARGET\release\ai-usage-widget.exe"
+          $p = Start-Process -FilePath $exe -PassThru
+          $null = $p.Handle   # without this, ExitCode can come back empty
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "Smoke run did not exit within 60 s" }
+          if ($p.ExitCode -ne 0) { throw "Smoke run exited with code $($p.ExitCode)" }
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $ver = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
+          $exe = "target\$env:TARGET\release\ai-usage-widget.exe"
+          $stage = 'dist\AIUsageWidget'
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item $exe $stage
+          foreach ($f in 'chat-prompt.md', 'clawd-session-prompt.md', 'tasks-prompt.md', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md') {
+            Copy-Item $f $stage
+          }
+          Copy-Item skins "$stage\skins" -Recurse
+          Copy-Item themes "$stage\themes" -Recurse
+          Compress-Archive -Path $stage -DestinationPath "dist\AIUsageWidget-Rust-$ver.zip"
+          Copy-Item $exe dist\ai-usage-widget.exe
+          Remove-Item $stage -Recurse
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: widget
+          path: dist/
+          if-no-files-found: error

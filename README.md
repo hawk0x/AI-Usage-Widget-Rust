@@ -94,11 +94,20 @@ The exe finds its `skins`, `themes` and prompt files beside itself or in a folde
 
 Smoke-test switches (with `AIW_SMOKE=1`): `AIW_OPEN_CARD=1`, `AIW_OPEN_SETTINGS=1`, `AIW_OPEN_PANEL=<tab>`, `AIW_SCENE_SECRET=halloween|cyberpunk`, `AIW_TEST_REMINDER=text|text`, `AIW_SCREENSHOT_DIR=<folder>` (saves each open window as a BMP when the run ends) `AIW_FRAMES_DIR=<folder>` (saves frames for animations) and `AIW_CLICK_ALL=settings` (clicks every Settings control through the normal mouse path, then exits; `AIW_CLICK_ONLY=<id>` for one control). The images above were made with them. A crash writes its reason and place to `widget-error.log` next to the exe.
 
+### Releasing
+
+GitHub builds, tests and publishes releases: no build on your own PC needed. Every push is built and tested on Windows (*Actions > CI*). To publish:
+
+1. Set the new version in `Cargo.toml` and `assets/app.rc`, and write what changed in `release-notes/<version>.md`.
+2. Push to `main`.
+3. On GitHub: **Actions > Release > Run workflow**. It builds and tests again, then publishes `v<version>` with `ai-usage-widget.exe` and the zip. The card's update offer picks it up.
+
 ### Source map
 
 | File | What it does |
 |---|---|
 | `src/main.rs` | Message loop, windows, timers, single-instance lock |
+| `src/app_input.rs`, `src/smoke.rs` | Mouse, tray and pet-menu input; the smoke-test drivers |
 | `src/render.rs` | Direct2D / DirectWrite drawing onto layered windows |
 | `src/card_ui.rs`, `src/pill_ui.rs` | The usage card and the taskbar pill |
 | `src/settings_ui.rs`, `src/panel.rs` | Settings and Clawd's panel (with the reminder pop-up) |

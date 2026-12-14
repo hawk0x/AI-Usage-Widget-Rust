@@ -44,8 +44,11 @@ try {
         Write-Host "==> Running offline smoke test (AIW_SMOKE=1)..." -ForegroundColor Cyan
         $env:AIW_SMOKE = '1'
         $env:AIW_SMOKE_MS = '1200'
-        & $exe
-        $code = $LASTEXITCODE
+        # The widget is a GUI program: PowerShell's & would not wait for it, nor see its exit code
+        $proc = Start-Process -FilePath $exe -PassThru
+        $null = $proc.Handle   # without this, ExitCode can come back empty
+        if (-not $proc.WaitForExit(60000)) { $proc.Kill(); throw "Smoke run did not exit within 60 s" }
+        $code = $proc.ExitCode
         Remove-Item Env:\AIW_SMOKE -ErrorAction SilentlyContinue
         Remove-Item Env:\AIW_SMOKE_MS -ErrorAction SilentlyContinue
         if ($code -ne 0) { throw "Smoke run exited with code $code" }
