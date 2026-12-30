@@ -1,6 +1,6 @@
 # AI Usage Widget — native Rust edition
 
-A Windows 10/11 taskbar widget that shows your real AI usage limits, with pixel pets. This is the native build of [AI Usage Widget](https://github.com/NithishRamamourthy/AI-Usage-Widget): Win32, Direct2D and DirectWrite, no PowerShell or WPF. It does what version 1.2.0 of the PowerShell widget does, in about **50 MB of memory and about 1% of one CPU core** while idle (the PowerShell widget: about 350 MB and 2–3%).
+A Windows 10/11 taskbar widget that shows your real AI usage limits, with pixel pets. It is a native program (Win32, Direct2D and DirectWrite) that takes about **50 MB of memory and about 1% of one CPU core** while idle. It replaces an earlier PowerShell version of the same widget, which took about 350 MB and 2–3%.
 
 <p align="center">
   <img src="docs/media/card-space.gif" alt="The usage card in the Space theme" width="300">
@@ -67,7 +67,7 @@ The exe is not code-signed, so Windows SmartScreen may say "Windows protected yo
 
 **Updates**: when a newer release is out, the card's version line offers it. A click downloads the release's `ai-usage-widget.exe`, swaps it in and restarts; your settings stay. Turn the check off in Settings > Window.
 
-Only one copy runs at a time, and the PowerShell widget counts: exit one before starting the other.
+Only one copy runs at a time. If you still have the older PowerShell version, exit it first.
 
 ## Privacy
 
