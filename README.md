@@ -60,7 +60,7 @@ Tabs for the look, the window, pets, apps, Clawd and a set of Claude Code's own 
 
 ## Install
 
-1. Download `AIUsageWidget-Rust-<version>.zip` from [Releases](https://github.com/NithishRamamourthy/AI-Usage-Widget-Rust/releases) and unzip it anywhere.
+1. Download `AIUsageWidget-Rust-<version>.zip` from [Releases](https://github.com/hawk0x/AI-Usage-Widget-Rust/releases) and unzip it anywhere.
 2. Run `ai-usage-widget.exe`. No installer and no admin rights; to start it with Windows, put a shortcut in `shell:startup`.
 
 The exe is not code-signed, so Windows SmartScreen may say "Windows protected your PC" the first time: click **More info > Run anyway**.

@@ -4,7 +4,7 @@ version = "1.2.3"
 edition = "2021"
 description = "Lightweight native Windows 11 AI Usage Taskbar Widget (Claude, Codex, Antigravity, OpenChamber)"
 license = "MIT"
-repository = "https://github.com/NithishRamamourthy/AI-Usage-Widget-Rust"
+repository = "https://github.com/hawk0x/AI-Usage-Widget-Rust"
 
 [[bin]]
 name = "ai-usage-widget"

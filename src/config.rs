@@ -247,8 +247,8 @@ impl Default for Config {
             account_interval_seconds: 600.0,
             version_interval_seconds: 3600.0,
             check_widget_updates: true,
-            update_repo: "NithishRamamourthy/AI-Usage-Widget".into(),
-            rust_update_repo: "NithishRamamourthy/AI-Usage-Widget-Rust".into(),
+            update_repo: "hawk0x/AI-Usage-Widget".into(),
+            rust_update_repo: "hawk0x/AI-Usage-Widget-Rust".into(),
             remote_sessions: Vec::new(),
             pet_order: "cycle".into(),
             notify_on_limits: true,
@@ -272,6 +272,15 @@ impl Default for Config {
 }
 
 impl Config {
+    /// The GitHub account was renamed on 30 Dec 2026, and config.json keeps the old address.
+    fn move_to_new_owner(&mut self) {
+        for repo in [&mut self.update_repo, &mut self.rust_update_repo] {
+            if let Some(name) = repo.strip_prefix("NithishRamamourthy/") {
+                *repo = format!("hawk0x/{name}");
+            }
+        }
+    }
+
     pub fn app(&self, id: &str) -> AppConfig {
         self.apps
             .get(id)
@@ -334,6 +343,7 @@ impl ConfigStore {
         let raw_trimmed = raw.trim_start_matches('\u{feff}');
         match serde_json::from_str::<Config>(raw_trimmed) {
             Ok(mut parsed) => {
+                parsed.move_to_new_owner();
                 for id in ["claude", "codex", "antigravity", "openchamber"] {
                     parsed
                         .apps

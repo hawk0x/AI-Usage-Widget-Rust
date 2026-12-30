@@ -155,6 +155,16 @@ fn test_config_roundtrip_and_corrupt_backup() {
     assert!(saved_raw.contains("\"customFutureKey\": 42"));
     assert!(saved_raw.contains("\"cyberpunk\""));
 
+    // 3. A saved address of the renamed GitHub account follows it; someone's own stays
+    std::fs::write(
+        &cfg_file,
+        br##"{"updateRepo":"someone/fork","rustUpdateRepo":"NithishRamamourthy/AI-Usage-Widget-Rust"}"##,
+    )
+    .unwrap();
+    let (_, cfg3) = ConfigStore::load(cfg_file.clone());
+    assert_eq!(cfg3.rust_update_repo, "hawk0x/AI-Usage-Widget-Rust");
+    assert_eq!(cfg3.update_repo, "someone/fork");
+
     let _ = (&mut store, &mut cfg);
     let _ = std::fs::remove_dir_all(&dir);
 }
