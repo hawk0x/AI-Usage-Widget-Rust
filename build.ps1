@@ -62,7 +62,7 @@ try {
         if (Test-Path $dist) { Remove-Item $dist -Recurse -Force }
         New-Item -ItemType Directory -Force $stage | Out-Null
         Copy-Item $exe $stage
-        foreach ($f in 'chat-prompt.md', 'clawd-session-prompt.md', 'tasks-prompt.md', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md') {
+        foreach ($f in 'chat-prompt.md', 'clawd-session-prompt.md', 'tasks-prompt.md', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_LICENSES.txt') {
             Copy-Item (Join-Path $here $f) $stage
         }
         Copy-Item (Join-Path $here 'skins') (Join-Path $stage 'skins') -Recurse

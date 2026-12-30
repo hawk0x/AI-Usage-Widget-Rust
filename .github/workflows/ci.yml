@@ -74,7 +74,7 @@ jobs:
           $stage = 'dist\AIUsageWidget'
           New-Item -ItemType Directory -Force $stage | Out-Null
           Copy-Item $exe $stage
-          foreach ($f in 'chat-prompt.md', 'clawd-session-prompt.md', 'tasks-prompt.md', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md') {
+          foreach ($f in 'chat-prompt.md', 'clawd-session-prompt.md', 'tasks-prompt.md', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_LICENSES.txt') {
             Copy-Item $f $stage
           }
           Copy-Item skins "$stage\skins" -Recurse

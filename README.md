@@ -121,7 +121,7 @@ GitHub builds, tests and publishes releases: no build on your own PC needed. Eve
 
 ## Credits
 
-Based on [clawd-usage-winwidget](https://github.com/Enhed/clawd-usage-winwidget) by Enhed (MIT): Clawd, the skins, the themes and much of the behaviour come from it. Its licence and notice are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Clawd and Claude are Anthropic's; this project is not affiliated with Anthropic.
+Based on [clawd-usage-winwidget](https://github.com/Enhed/clawd-usage-winwidget) by Enhed (MIT): Clawd, the skins, the themes and much of the behaviour come from it. Its licence and notice are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), and those of the Rust libraries in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt). Clawd and Claude are Anthropic's; this project is not affiliated with Anthropic.
 
 ## Licence
 
