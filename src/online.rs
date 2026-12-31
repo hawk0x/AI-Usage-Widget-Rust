@@ -786,8 +786,7 @@ impl OnlineManager {
 
     pub fn start_claude_update(&self) {
         let Some(ref exe) = self.claude_exe else { return };
-        let cmd_line = format!("\"{}\" update & pause", exe.display());
-        let _ = Command::new("cmd.exe").args(["/c", &cmd_line]).spawn();
+        let _ = claude_update_command(exe).spawn();
         if let Ok(mut g) = self.shared.lock() {
             g.claude_local_try = None;
         }
@@ -910,6 +909,14 @@ impl OnlineManager {
         }
         None
     }
+}
+
+/// `claude update` in a console that stays open. raw_arg, because cmd.exe doesn't understand the
+/// backslash-escaped quotes that `args` would put around the path. The outer pair is the one cmd strips.
+pub fn claude_update_command(exe: &Path) -> Command {
+    let mut c = Command::new("cmd.exe");
+    c.raw_arg(format!("/d /s /c \"\"{}\" update & pause\"", exe.display()));
+    c
 }
 
 fn read_claude_update_channel() -> String {

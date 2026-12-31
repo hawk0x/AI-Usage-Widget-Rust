@@ -390,3 +390,15 @@ fn test_card_shows_an_enabled_app() {
     assert_eq!(pick(&claude_off, "claude", None), ("codex".into(), None));
     assert_eq!(pick(&claude_off, "claude", Some("claude")), ("codex".into(), None)); // pin dropped
 }
+
+#[test]
+fn test_claude_update_runs_from_a_folder_with_spaces() {
+    let dir = std::env::temp_dir().join(format!("aiw update {}", std::process::id()));
+std::fs::create_dir_all(&dir).unwrap();
+    let exe = dir.join("claude.cmd");
+std::fs::write(&exe, "@echo got %* >\"%~dp0out.txt\"\r\n").unwrap();
+    let _ = crate::online::claude_update_command(&exe).stdin(std::process::Stdio::null()).output().unwrap();
+    let out = std::fs::read_to_string(dir.join("out.txt")).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(out.trim(), "got update");
+}
